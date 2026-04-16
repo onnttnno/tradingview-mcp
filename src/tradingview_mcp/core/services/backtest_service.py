@@ -22,11 +22,41 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from tradingview_mcp.core.services.indicators_calc import (
-    calc_rsi, calc_bollinger, calc_macd, calc_ema, calc_supertrend, calc_donchian,
+    calc_rsi, calc_bollinger, calc_macd, calc_ema, calc_supertrend, calc_atr,
+    calc_rvi, calc_amt, calc_slope, calc_adx,
 )
 
 _UA       = "tradingview-mcp/0.7.0 backtest-bot"
 _YF_BASE  = "https://query1.finance.yahoo.com/v8/finance/chart"
+
+# ─── Sector Profile (adaptive ATR stop-loss multipliers) ──────────────────────
+
+def _load_sector_profiles() -> dict:
+    """Load sector_profile.json from the project root (same dir as this package root)."""
+    import os
+    # Walk up from this file to find sector_profile.json
+    search = os.path.dirname(os.path.abspath(__file__))
+    for _ in range(6):
+        candidate = os.path.join(search, "sector_profile.json")
+        if os.path.isfile(candidate):
+            with open(candidate, encoding="utf-8") as f:
+                data = json.load(f)
+            return data.get("symbols", {})
+        search = os.path.dirname(search)
+    return {}
+
+_SYMBOL_PROFILES: dict = _load_sector_profiles()
+_DEFAULT_ATR_MULT = 2.0
+
+
+def _get_symbol_params(symbol: str) -> dict:
+    """Return all adaptive strategy parameters for a symbol from sector_profile.json."""
+    p = _SYMBOL_PROFILES.get(symbol.upper(), {})
+    return {
+        "atr_mult":          float(p.get("atr_mult",          _DEFAULT_ATR_MULT)),
+        "rvi_os_threshold":  float(p.get("rvi_os_threshold",  30.0)),
+        "rvi_trail_mult":    float(p.get("rvi_trail_mult",     1.5)),
+    }
 
 _VALID_PERIODS   = {"1mo", "3mo", "6mo", "1y", "2y"}
 _VALID_INTERVALS = {"1d", "1h"}
@@ -37,14 +67,36 @@ _ANNUALIZATION = {"1d": 252, "1h": 252 * 6}
 _STRATEGY_LABELS = {
     "rsi":        "RSI Oversold/Overbought",
     "bollinger":  "Bollinger Band Mean Reversion",
-    "macd":       "MACD Crossover",
     "ema_cross":  "EMA 20/50 Golden/Death Cross",
     "supertrend": "Supertrend (ATR-based Trend Following)",
-    "donchian":   "Donchian Channel Breakout",
+    "rvi":        "RVI Mean Reversion + ATR stop (custom: std=10, smooth=14, OB=70, OS=30)",
+    "macd_slope": "MACD-Primary + RVI/RSI Filter v0.2 (RSI>50 gate, ATR stop, max 60-bar hold)",
+    "amt":        "Auction Market Theory — VAH/VAL Breakout + ATR stop (custom)",
+    "amt_rvi":    "AMT-Primary + RVI/RSI Filter v0.2 (RSI>50 gate, ATR stop)",
+    "amt_bull":      "AMT Only Bullish Trend + ATR stop (VAH breakout + RSI>50 + POC rising)",
+    "amt_bull_macd": "AMT Bull + MACD Confirmation + ATR stop",
+    "amt_bull_rvol": "AMT Bull + Rolling Volume + ATR stop",
+    "amt_bull_ema60": "AMT Bull + EMA60 Trend Filter + ATR stop",
 }
 
 
 # ─── Data Fetching ────────────────────────────────────────────────────────────
+
+# AMT strategies use 1h candles for indicator resolution but only trade at EOD
+_AMT_STRATEGIES = {"amt", "amt_rvi", "amt_bull", "amt_bull_macd", "amt_bull_rvol", "amt_bull_ema60"}
+# Last hourly candle of US trading day = 15:00 UTC-4/5 (varies by DST)
+# Yahoo Finance returns UTC timestamps; US market close 20:00–21:00 UTC
+_EOD_HOURS_UTC = {19, 20}  # 3 PM or 4 PM ET depending on DST
+
+
+def _is_eod_candle(date_str: str) -> bool:
+    """Return True if this 1h candle is the last candle of the trading day (US close)."""
+    try:
+        hour = int(date_str[11:13])
+        return hour in _EOD_HOURS_UTC
+    except (IndexError, ValueError):
+        return False
+
 
 def _fetch_ohlcv(symbol: str, period: str, interval: str = "1d") -> list[dict]:
     url = f"{_YF_BASE}/{symbol}?interval={interval}&range={period}"
@@ -84,6 +136,30 @@ def _fetch_ohlcv(symbol: str, period: str, interval: str = "1d") -> list[dict]:
             "close":  round(c, 4),
             "volume": v or 0,
         })
+    return candles
+
+
+def _fetch_ohlcv_1h_eod_tagged(symbol: str, period: str) -> list[dict]:
+    """
+    Fetch 1h candles and tag each with `is_eod=True` on the last candle of each trading day.
+
+    AMT strategies compute indicators on all 1h bars (higher resolution)
+    but only execute trade decisions on EOD-tagged bars.
+    """
+    candles = _fetch_ohlcv(symbol, period, interval="1h")
+    # Group by date prefix (YYYY-MM-DD) to find last candle of each day
+    from collections import defaultdict
+    day_indices: dict[str, list[int]] = defaultdict(list)
+    for idx, c in enumerate(candles):
+        day_indices[c["date"][:10]].append(idx)
+
+    eod_set: set[int] = set()
+    for indices in day_indices.values():
+        eod_set.add(indices[-1])  # last 1h candle of each day = EOD
+
+    for idx, c in enumerate(candles):
+        c["is_eod"] = idx in eod_set
+
     return candles
 
 
@@ -175,31 +251,684 @@ def _run_supertrend(candles, atr_period=10, multiplier=3.0, **_):
     return trades
 
 
-def _run_donchian(candles, period=20, **_):
-    highs  = [c["high"] for c in candles]
-    lows   = [c["low"]  for c in candles]
-    dc     = calc_donchian(highs, lows, period)
-    trades, position = [], None
+def _run_rvi(candles, std_period=10, smooth_period=14, overbought=70,
+             atr_period=14, atr_mult=2.0, rvi_os_threshold=30, rvi_trail_mult=1.5, **_):
+    """
+    Custom RVI Mean Reversion + ATR stop + adaptive trailing exit.
+
+    Entry : RVI crosses up from oversold (< rvi_os_threshold, from sector profile).
+    Stop  : price < entry - atr_mult * ATR at entry bar (initial hard floor).
+    Exit  : once RVI >= 70 (overbought), activate trailing stop at price - rvi_trail_mult * ATR.
+            Trail ratchets up as price rises. Exit when price hits the trail.
+            rvi_os_threshold and rvi_trail_mult come from sector_profile.json per symbol.
+    """
+    closes = [c["close"] for c in candles]
+    highs  = [c["high"]  for c in candles]
+    lows   = [c["low"]   for c in candles]
+    rvi_s  = calc_rvi(closes, std_period=std_period, smooth_period=smooth_period)
+    atr_s  = calc_atr(highs, lows, closes, atr_period)
+
+    trades       = []
+    position     = None
+    trail_active = False
+    trail_stop   = None
+
     for i in range(1, len(candles)):
-        if dc["upper"][i] is None:
+        rv, rv_prev = rvi_s[i], rvi_s[i - 1]
+        if rv is None or rv_prev is None:
             continue
         price, date = candles[i]["close"], candles[i]["date"]
-        prev_high   = highs[i - 1]
-        if position is None and dc["upper"][i - 1] is not None and prev_high > dc["upper"][i - 1]:
-            position = {"entry_date": date, "entry_price": price, "strategy": "donchian"}
-        elif position is not None and dc["lower"][i] is not None and price < dc["lower"][i]:
-            trades.append({**position, "exit_date": date, "exit_price": price})
-            position = None
+        atr_val = atr_s[i] or 0
+
+        if position is None:
+            # Entry: RVI rises out of oversold zone (threshold from sector profile)
+            if rv_prev <= rvi_os_threshold and rv > rvi_os_threshold:
+                position     = {"entry_date": date, "entry_price": price, "strategy": "rvi",
+                                "stop_loss": price - atr_mult * atr_val}
+                trail_active = False
+                trail_stop   = None
+        else:
+            stop_hit = price <= position["stop_loss"]
+
+            # Activate trailing stop the first time RVI enters overbought zone
+            if rv >= overbought and not trail_active:
+                trail_active = True
+                trail_stop   = price - rvi_trail_mult * atr_val
+
+            # Ratchet trail up as price moves higher (never move trail down)
+            if trail_active:
+                new_trail  = price - rvi_trail_mult * atr_val
+                trail_stop = max(trail_stop, new_trail)
+
+            trail_hit = trail_active and price <= trail_stop
+
+            if stop_hit or trail_hit:
+                trades.append({**position, "exit_date": date, "exit_price": price})
+                position     = None
+                trail_active = False
+                trail_stop   = None
+
+    return trades
+
+
+def _run_macd_slope(candles, fast=12, slow=26, signal=9, rsi_period=14, std_period=10,
+                    smooth_period=14, atr_period=14, atr_mult=2.0, max_hold_bars=60, **_):
+    """
+    MACD-Primary + RVI/RSI Filter  v0.2
+
+    Bull-trend gate: RSI > 50 required for all entries.
+
+    Entry rules:
+      Strong Buy : MACD bullish crossover + both lines < 0 + RVI < 30
+                   (exception 1.1 — RVI < 30 allows entry even when RSI <= 50)
+      Buy        : MACD bullish crossover + both lines > 0 + RSI > 50
+
+    Exit rules:
+      ATR stop-loss    : price < entry - atr_mult * ATR (adaptive floor, set at entry)
+      Normal exit      : MACD bearish crossover
+      Exception exit   : entry was made with RSI <= 50 (via RVI < 30 exception);
+                         hold until MACD line > 0 AND RSI > 50, then exit at first
+                         MACD bearish crossover (rule 1.2)
+      Max hold         : force exit after max_hold_bars bars regardless of conditions
+    """
+    closes    = [c["close"] for c in candles]
+    highs     = [c["high"]  for c in candles]
+    lows      = [c["low"]   for c in candles]
+    macd_data = calc_macd(closes, fast, slow, signal)
+    rsi_s     = calc_rsi(closes, rsi_period)
+    rvi_s     = calc_rvi(closes, std_period=std_period, smooth_period=smooth_period)
+    atr_s     = calc_atr(highs, lows, closes, atr_period)
+
+    trades, position = [], None
+    strong_sell_flag = False
+    entry_bar = 0
+
+    for i in range(1, len(candles)):
+        m, s   = macd_data["macd"][i],     macd_data["signal"][i]
+        mp, sp = macd_data["macd"][i - 1], macd_data["signal"][i - 1]
+        rsi    = rsi_s[i]
+        rv     = rvi_s[i]
+        if None in (m, s, mp, sp):
+            continue
+
+        price, date   = candles[i]["close"], candles[i]["date"]
+        bullish_cross = mp < sp and m >= s
+        bearish_cross = mp > sp and m <= s
+
+        # Strong sell flag tracking
+        if position is None and m > s and m > 0 and s > 0 and rv is not None and rv > 70:
+            strong_sell_flag = True
+        elif m <= s:
+            strong_sell_flag = False
+
+        if position is None:
+            if bullish_cross:
+                both_below = m < 0 and s < 0
+                both_above = m > 0 and s > 0
+                atr_val = atr_s[i] or 0
+                # Exception 1.1: RVI < 30 → buy regardless of RSI
+                if both_below and rv is not None and rv < 30:
+                    exception = rsi is None or rsi <= 50
+                    position = {"entry_date": date, "entry_price": price,
+                                "strategy": "macd_slope", "signal": "Strong Buy",
+                                "exception": exception,
+                                "stop_loss": price - atr_mult * atr_val}
+                    entry_bar = i
+                # Normal bull-trend buy: RSI > 50 required
+                elif both_above and rsi is not None and rsi > 50:
+                    position = {"entry_date": date, "entry_price": price,
+                                "strategy": "macd_slope", "signal": "Buy",
+                                "exception": False,
+                                "stop_loss": price - atr_mult * atr_val}
+                    entry_bar = i
+        else:
+            stop_hit      = price <= position["stop_loss"]
+            max_hold_hit  = (i - entry_bar) >= max_hold_bars
+            exception     = position.get("exception", False)
+
+            if stop_hit or max_hold_hit:
+                trades.append({**position, "exit_date": date, "exit_price": price})
+                position = None
+                strong_sell_flag = False
+                continue
+
+            if bearish_cross:
+                if exception:
+                    # Rule 1.2: hold until MACD line > 0 AND RSI > 50
+                    if m <= 0 or rsi is None or rsi <= 50:
+                        continue
+                else:
+                    if position.get("signal") == "Strong Buy" and (rsi is None or rsi <= 50):
+                        continue
+                trades.append({**position, "exit_date": date, "exit_price": price})
+                position = None
+                strong_sell_flag = False
+
+    return trades
+
+
+def _run_amt(candles, period=20, fast=12, slow=26, signal=9,
+             std_period=10, smooth_period=14, atr_period=14, atr_mult=2.0,
+             adx_trend_threshold=30, **_):
+    """
+    Auction Market Theory — VAH breakout + Bearish Bounce.
+
+    Bullish exit  : price < POC OR ATR stop.
+                    Strong-trend override: if ADX > adx_trend_threshold AND price > EMA60,
+                    skip POC exit — only exit on price < VAL (hard reversal) or ATR stop.
+    Bearish Bounce exit: RVI >= 65 OR ATR stop.
+    """
+    closes  = [c["close"]  for c in candles]
+    highs   = [c["high"]   for c in candles]
+    lows    = [c["low"]    for c in candles]
+    volumes = [c["volume"] for c in candles]
+    amt    = calc_amt(closes, highs, lows, volumes, period)
+    macd_d = calc_macd(closes, fast, slow, signal)
+    rvi_s  = calc_rvi(closes, std_period=std_period, smooth_period=smooth_period)
+    atr_s  = calc_atr(highs, lows, closes, atr_period)
+    adx_s  = calc_adx(highs, lows, closes)
+    ema60  = calc_ema(closes, 60)
+
+    trades, position = [], None
+    eod_only = "is_eod" in candles[0]
+    for i in range(1, len(candles)):
+        vah   = amt["vah"][i];  vah_p = amt["vah"][i - 1]
+        val   = amt["val"][i]
+        poc   = amt["poc"][i]
+        state = amt["state"][i]
+        ml    = macd_d["macd"][i]
+        ms    = macd_d["signal"][i]
+        rv    = rvi_s[i]
+        adx   = adx_s[i]
+        e60   = ema60[i]
+        if vah is None or vah_p is None or poc is None or val is None:
+            continue
+        price = candles[i]["close"]
+        date  = candles[i]["date"]
+
+        if eod_only and not candles[i].get("is_eod", True):
+            continue
+
+        atr_val      = atr_s[i] or 0
+        strong_trend = adx is not None and adx > adx_trend_threshold and e60 is not None and price > e60
+
+        if position is None:
+            if candles[i - 1]["close"] <= vah_p and price > vah:
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt", "signal": "Bull",
+                            "stop_loss": price - atr_mult * atr_val}
+            elif (state == "bearish_imbalance"
+                  and rv is not None and rv < 35
+                  and ml is not None and ml < 0
+                  and ms is not None and ms < 0):
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt", "signal": "Bearish_Bounce",
+                            "stop_loss": price - atr_mult * atr_val}
+        else:
+            stop_hit = price <= position["stop_loss"]
+            if position["signal"] == "Bearish_Bounce":
+                if stop_hit or (rv is not None and rv >= 65):
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+            else:
+                # Strong-trend: hold through POC, exit only at VAL or ATR stop
+                exit_trigger = stop_hit or (price < val if strong_trend else price < poc)
+                if exit_trigger:
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+
+    return trades
+
+
+def _run_amt_rvi(candles, period=20, rsi_period=14, std_period=10, smooth_period=14,
+                 fast=12, slow=26, signal=9, atr_period=14, atr_mult=2.0,
+                 adx_trend_threshold=30, **_):
+    """
+    AMT-Primary + RVI/RSI Filter v0.2 + strong-trend stay-in rule.
+
+    Bull exit strong-trend override: if ADX > adx_trend_threshold AND price > EMA60,
+    skip POC exit — only exit at VAL (hard reversal) or ATR stop.
+    """
+    closes  = [c["close"]  for c in candles]
+    highs   = [c["high"]   for c in candles]
+    lows    = [c["low"]    for c in candles]
+    volumes = [c["volume"] for c in candles]
+    amt       = calc_amt(closes, highs, lows, volumes, period)
+    macd_data = calc_macd(closes, fast, slow, signal)
+    rsi_s     = calc_rsi(closes, rsi_period)
+    rvi_s     = calc_rvi(closes, std_period=std_period, smooth_period=smooth_period)
+    atr_s     = calc_atr(highs, lows, closes, atr_period)
+    adx_s     = calc_adx(highs, lows, closes)
+    ema60     = calc_ema(closes, 60)
+
+    trades, position = [], None
+    strong_sell_flag = False
+    eod_only = "is_eod" in candles[0]
+
+    for i in range(1, len(candles)):
+        vah   = amt["vah"][i];   vah_p = amt["vah"][i - 1]
+        val   = amt["val"][i];   val_p = amt["val"][i - 1]
+        poc   = amt["poc"][i];   poc_p = amt["poc"][i - 3] if i >= 3 else None
+        state = amt["state"][i]
+        m     = macd_data["macd"][i]
+        rsi   = rsi_s[i]
+        rv    = rvi_s[i]
+        adx   = adx_s[i]
+        e60   = ema60[i]
+        if vah is None or val is None or poc is None or vah_p is None or val_p is None:
+            continue
+
+        price      = candles[i]["close"]
+        prev_price = candles[i - 1]["close"]
+        date       = candles[i]["date"]
+
+        if eod_only and not candles[i].get("is_eod", True):
+            continue
+
+        bullish_break = prev_price <= vah_p and price > vah
+        poc_rising    = poc_p is not None and poc > poc_p
+        strong_trend  = adx is not None and adx > adx_trend_threshold and e60 is not None and price > e60
+
+        if position is None and state == "balanced" and rv is not None and rv > 70:
+            strong_sell_flag = True
+        elif price > vah:
+            strong_sell_flag = False
+
+        ms_line = macd_data["signal"][i]
+        atr_val = atr_s[i] or 0
+
+        if position is None:
+            if bullish_break:
+                if poc_rising and rv is not None and rv < 30:
+                    exception = rsi is None or rsi <= 50
+                    position = {"entry_date": date, "entry_price": price,
+                                "strategy": "amt_rvi", "signal": "Strong Buy",
+                                "exception": exception,
+                                "stop_loss": price - atr_mult * atr_val}
+                elif rsi is not None and rsi > 50:
+                    position = {"entry_date": date, "entry_price": price,
+                                "strategy": "amt_rvi", "signal": "Buy",
+                                "exception": False,
+                                "stop_loss": price - atr_mult * atr_val}
+            elif (state == "bearish_imbalance"
+                  and rv is not None and rv < 35
+                  and m is not None and m < 0
+                  and ms_line is not None and ms_line < 0):
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt_rvi", "signal": "Bearish_Bounce",
+                            "exception": False,
+                            "stop_loss": price - atr_mult * atr_val}
+        else:
+            entry_signal = position.get("signal", "Buy")
+            exception    = position.get("exception", False)
+            stop_hit     = price <= position["stop_loss"]
+
+            if entry_signal == "Bearish_Bounce":
+                if stop_hit or (rv is not None and rv >= 65):
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+                    strong_sell_flag = False
+            elif entry_signal == "Strong Buy":
+                poc_exit = (price < val) if strong_trend else (price < poc)
+                if stop_hit or (poc_exit and (exception and m is not None and m > 0 and rsi is not None and rsi > 50 or not exception and rsi is not None and rsi > 50)):
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+                    strong_sell_flag = False
+            else:
+                exit_level = val if strong_trend else vah
+                if stop_hit or price < exit_level:
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+                    strong_sell_flag = False
+
+    return trades
+
+
+def _run_amt_bull(candles, period=20, rsi_period=14, poc_lookback=3,
+                  atr_period=14, atr_mult=2.0, adx_trend_threshold=30, **_):
+    """
+    AMT Only Bullish Trend + ATR stop + strong-trend stay-in rule.
+
+    Bull exit strong-trend override: if ADX > adx_trend_threshold AND price > EMA60,
+    skip POC exit — only exit at VAL (hard reversal) or ATR stop.
+    """
+    closes  = [c["close"]  for c in candles]
+    highs   = [c["high"]   for c in candles]
+    lows    = [c["low"]    for c in candles]
+    volumes = [c["volume"] for c in candles]
+    amt    = calc_amt(closes, highs, lows, volumes, period)
+    rsi_s  = calc_rsi(closes, rsi_period)
+    macd_d = calc_macd(closes)
+    rvi_s  = calc_rvi(closes)
+    atr_s  = calc_atr(highs, lows, closes, atr_period)
+    adx_s  = calc_adx(highs, lows, closes)
+    ema60  = calc_ema(closes, 60)
+
+    trades, position = [], None
+    bars_above_vah = 0
+    eod_only = "is_eod" in candles[0]
+
+    for i in range(1, len(candles)):
+        vah   = amt["vah"][i];  vah_p = amt["vah"][i - 1]
+        val   = amt["val"][i]
+        poc   = amt["poc"][i];  poc_p = amt["poc"][i - poc_lookback] if i >= poc_lookback else None
+        state = amt["state"][i]
+        rsi   = rsi_s[i]
+        ml    = macd_d["macd"][i]
+        ms    = macd_d["signal"][i]
+        rv    = rvi_s[i]
+        adx   = adx_s[i]
+        e60   = ema60[i]
+        if vah is None or vah_p is None or poc is None or val is None:
+            continue
+
+        price   = candles[i]["close"]
+        date    = candles[i]["date"]
+        atr_val = atr_s[i] or 0
+
+        if price > vah:
+            bars_above_vah += 1
+        else:
+            bars_above_vah = 0
+
+        if eod_only and not candles[i].get("is_eod", True):
+            continue
+
+        strong_trend = adx is not None and adx > adx_trend_threshold and e60 is not None and price > e60
+
+        if position is None:
+            bullish_break = bars_above_vah >= 2
+            poc_rising    = poc_p is not None and poc > poc_p
+            in_bull_trend = rsi is not None and rsi > 50
+            if bullish_break and poc_rising and in_bull_trend:
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt_bull", "signal": "Bull",
+                            "stop_loss": price - atr_mult * atr_val}
+            elif (state == "bearish_imbalance"
+                  and rv is not None and rv < 35
+                  and ml is not None and ml < 0
+                  and ms is not None and ms < 0):
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt_bull", "signal": "Bearish_Bounce",
+                            "stop_loss": price - atr_mult * atr_val}
+        else:
+            stop_hit = price <= position["stop_loss"]
+            if position["signal"] == "Bearish_Bounce":
+                if stop_hit or (rv is not None and rv >= 65):
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+            else:
+                exit_level   = val if strong_trend else poc
+                if stop_hit or price < exit_level:
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+
+    return trades
+
+
+def _run_amt_bull_macd(candles, period=20, rsi_period=14, poc_lookback=3, macd_fast=12,
+                       macd_slow=26, macd_signal=9, atr_period=14, atr_mult=2.0,
+                       adx_trend_threshold=30, **_):
+    """
+    AMT Only Bullish Trend + MACD Confirmation.
+
+    Entry: same as amt_bull (VAH breakout + RSI>50 + POC rising)
+            AND MACD line > Signal line (bullish crossover state)
+            AND MACD line is higher than it was 1 bar ago (positive slope = momentum building).
+    Exit:  price drops below POC (same as amt_bull).
+    """
+    closes  = [c["close"]  for c in candles]
+    highs   = [c["high"]   for c in candles]
+    lows    = [c["low"]    for c in candles]
+    volumes = [c["volume"] for c in candles]
+    amt    = calc_amt(closes, highs, lows, volumes, period)
+    rsi_s  = calc_rsi(closes, rsi_period)
+    macd_d = calc_macd(closes, macd_fast, macd_slow, macd_signal)
+    rvi_s  = calc_rvi(closes)
+    atr_s  = calc_atr(highs, lows, closes, atr_period)
+    adx_s  = calc_adx(highs, lows, closes)
+    ema60  = calc_ema(closes, 60)
+
+    trades, position = [], None
+    bars_above_vah = 0
+    eod_only = "is_eod" in candles[0]
+    for i in range(1, len(candles)):
+        vah   = amt["vah"][i];  vah_p = amt["vah"][i - 1]
+        val   = amt["val"][i]
+        poc   = amt["poc"][i];  poc_p = amt["poc"][i - poc_lookback] if i >= poc_lookback else None
+        state = amt["state"][i]
+        rsi   = rsi_s[i]
+        ml    = macd_d["macd"][i];    ml_p = macd_d["macd"][i - 1]
+        ms    = macd_d["signal"][i]
+        rv    = rvi_s[i]
+        adx   = adx_s[i]
+        e60   = ema60[i]
+        if vah is None or vah_p is None or poc is None or val is None:
+            continue
+        price   = candles[i]["close"]
+        date    = candles[i]["date"]
+        atr_val = atr_s[i] or 0
+
+        if price > vah:
+            bars_above_vah += 1
+        else:
+            bars_above_vah = 0
+
+        if eod_only and not candles[i].get("is_eod", True):
+            continue
+
+        strong_trend = adx is not None and adx > adx_trend_threshold and e60 is not None and price > e60
+
+        if position is None:
+            bullish_break = bars_above_vah >= 2
+            poc_rising    = poc_p is not None and poc > poc_p
+            in_bull_trend = rsi is not None and rsi > 50
+            macd_bullish  = ml is not None and ms is not None and ml > ms
+            macd_slope_up = ml is not None and ml_p is not None and ml > ml_p
+            if bullish_break and poc_rising and in_bull_trend and macd_bullish and macd_slope_up:
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt_bull_macd", "signal": "Bull",
+                            "stop_loss": price - atr_mult * atr_val}
+            elif (state == "bearish_imbalance"
+                  and rv is not None and rv < 35
+                  and ml is not None and ml < 0
+                  and ms is not None and ms < 0):
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt_bull_macd", "signal": "Bearish_Bounce",
+                            "stop_loss": price - atr_mult * atr_val}
+        else:
+            stop_hit = price <= position["stop_loss"]
+            if position["signal"] == "Bearish_Bounce":
+                if stop_hit or (rv is not None and rv >= 65):
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+            else:
+                exit_level = val if strong_trend else poc
+                if stop_hit or price < exit_level:
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+    return trades
+
+
+def _run_amt_bull_rvol(candles, period=20, rsi_period=14, poc_lookback=3, rvol_bars=3,
+                       atr_period=14, atr_mult=2.0, adx_trend_threshold=30, **_):
+    """
+    AMT Bull + Rolling Volume + strong-trend stay-in rule.
+
+    Bull exit strong-trend override: if ADX > adx_trend_threshold AND price > EMA60,
+    skip POC exit — only exit at VAL or ATR stop.
+    """
+    closes  = [c["close"]  for c in candles]
+    highs   = [c["high"]   for c in candles]
+    lows    = [c["low"]    for c in candles]
+    volumes = [c["volume"] for c in candles]
+    amt    = calc_amt(closes, highs, lows, volumes, period)
+    rsi_s  = calc_rsi(closes, rsi_period)
+    macd_d = calc_macd(closes)
+    rvi_s  = calc_rvi(closes)
+    atr_s  = calc_atr(highs, lows, closes, atr_period)
+    adx_s  = calc_adx(highs, lows, closes)
+    ema60  = calc_ema(closes, 60)
+
+    trades, position = [], None
+    bars_above_vah = 0
+    eod_only = "is_eod" in candles[0]
+    for i in range(1, len(candles)):
+        vah   = amt["vah"][i];  vah_p = amt["vah"][i - 1]
+        val   = amt["val"][i]
+        poc   = amt["poc"][i];  poc_p = amt["poc"][i - poc_lookback] if i >= poc_lookback else None
+        state = amt["state"][i]
+        rsi   = rsi_s[i]
+        ml    = macd_d["macd"][i]
+        ms    = macd_d["signal"][i]
+        rv    = rvi_s[i]
+        adx   = adx_s[i]
+        e60   = ema60[i]
+        if vah is None or vah_p is None or poc is None or val is None:
+            continue
+        price   = candles[i]["close"]
+        date    = candles[i]["date"]
+        atr_val = atr_s[i] or 0
+
+        if price > vah:
+            bars_above_vah += 1
+        else:
+            bars_above_vah = 0
+
+        rvol_ok = False
+        if i >= rvol_bars * 2 - 1:
+            recent_avg = sum(volumes[i - rvol_bars + 1 : i + 1]) / rvol_bars
+            prior_avg  = sum(volumes[i - rvol_bars * 2 + 1 : i - rvol_bars + 1]) / rvol_bars
+            rvol_ok    = recent_avg > prior_avg
+
+        if eod_only and not candles[i].get("is_eod", True):
+            continue
+
+        strong_trend = adx is not None and adx > adx_trend_threshold and e60 is not None and price > e60
+
+        if position is None:
+            bullish_break = bars_above_vah >= 2
+            poc_rising    = poc_p is not None and poc > poc_p
+            in_bull_trend = rsi is not None and rsi > 50
+            if bullish_break and poc_rising and in_bull_trend and rvol_ok:
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt_bull_rvol", "signal": "Bull",
+                            "stop_loss": price - atr_mult * atr_val}
+            elif (state == "bearish_imbalance"
+                  and rv is not None and rv < 35
+                  and ml is not None and ml < 0
+                  and ms is not None and ms < 0):
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt_bull_rvol", "signal": "Bearish_Bounce",
+                            "stop_loss": price - atr_mult * atr_val}
+        else:
+            stop_hit = price <= position["stop_loss"]
+            if position["signal"] == "Bearish_Bounce":
+                if stop_hit or (rv is not None and rv >= 65):
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+            else:
+                exit_level = val if strong_trend else poc
+                if stop_hit or price < exit_level:
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+    return trades
+
+
+def _run_amt_bull_ema60(candles, period=20, rsi_period=14, poc_lookback=3, ema_period=60,
+                        atr_period=14, atr_mult=2.0, adx_trend_threshold=30, **_):
+    """
+    AMT Bull + EMA60 Trend Filter + strong-trend stay-in rule.
+
+    Entry: VAH breakout + RSI>50 + POC rising + price > EMA60.
+    Bull exit strong-trend override: if ADX > adx_trend_threshold AND price > EMA60,
+    skip POC exit — only exit at VAL or ATR stop.
+    """
+    closes  = [c["close"]  for c in candles]
+    highs   = [c["high"]   for c in candles]
+    lows    = [c["low"]    for c in candles]
+    volumes = [c["volume"] for c in candles]
+    amt    = calc_amt(closes, highs, lows, volumes, period)
+    rsi_s  = calc_rsi(closes, rsi_period)
+    ema60  = calc_ema(closes, ema_period)
+    macd_d = calc_macd(closes)
+    rvi_s  = calc_rvi(closes)
+    atr_s  = calc_atr(highs, lows, closes, atr_period)
+    adx_s  = calc_adx(highs, lows, closes)
+
+    trades, position = [], None
+    bars_above_vah = 0
+    eod_only = "is_eod" in candles[0]
+    for i in range(1, len(candles)):
+        vah   = amt["vah"][i];  vah_p = amt["vah"][i - 1]
+        val   = amt["val"][i]
+        poc   = amt["poc"][i];  poc_p = amt["poc"][i - poc_lookback] if i >= poc_lookback else None
+        state = amt["state"][i]
+        rsi   = rsi_s[i]
+        e60   = ema60[i]
+        ml    = macd_d["macd"][i]
+        ms    = macd_d["signal"][i]
+        rv    = rvi_s[i]
+        adx   = adx_s[i]
+        if vah is None or vah_p is None or poc is None or val is None:
+            continue
+        price   = candles[i]["close"]
+        date    = candles[i]["date"]
+        atr_val = atr_s[i] or 0
+
+        if price > vah:
+            bars_above_vah += 1
+        else:
+            bars_above_vah = 0
+
+        if eod_only and not candles[i].get("is_eod", True):
+            continue
+
+        strong_trend = adx is not None and adx > adx_trend_threshold and e60 is not None and price > e60
+
+        if position is None:
+            bullish_break  = bars_above_vah >= 2
+            poc_rising     = poc_p is not None and poc > poc_p
+            in_bull_trend  = rsi is not None and rsi > 50
+            ema60_bullish  = e60 is not None and price > e60
+            if bullish_break and poc_rising and in_bull_trend and ema60_bullish:
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt_bull_ema60", "signal": "Bull",
+                            "stop_loss": price - atr_mult * atr_val}
+            elif (state == "bearish_imbalance"
+                  and rv is not None and rv < 35
+                  and ml is not None and ml < 0
+                  and ms is not None and ms < 0):
+                position = {"entry_date": date, "entry_price": price,
+                            "strategy": "amt_bull_ema60", "signal": "Bearish_Bounce",
+                            "stop_loss": price - atr_mult * atr_val}
+        else:
+            stop_hit = price <= position["stop_loss"]
+            if position["signal"] == "Bearish_Bounce":
+                if stop_hit or (rv is not None and rv >= 65):
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
+            else:
+                exit_level = val if strong_trend else poc
+                if stop_hit or price < exit_level:
+                    trades.append({**position, "exit_date": date, "exit_price": price})
+                    position = None
     return trades
 
 
 _STRATEGY_MAP = {
     "rsi":        _run_rsi,
     "bollinger":  _run_bollinger,
-    "macd":       _run_macd,
     "ema_cross":  _run_ema_cross,
     "supertrend": _run_supertrend,
-    "donchian":   _run_donchian,
+    "rvi":        _run_rvi,
+    "macd_slope": _run_macd_slope,
+    "amt":        _run_amt,
+    "amt_rvi":    _run_amt_rvi,
+    "amt_bull":      _run_amt_bull,
+    "amt_bull_macd": _run_amt_bull_macd,
+    "amt_bull_rvol": _run_amt_bull_rvol,
+    "amt_bull_ema60": _run_amt_bull_ema60,
 }
 
 
@@ -334,6 +1063,35 @@ def _calc_metrics(trades: list[dict], initial_capital: float, interval: str = "1
     }
 
 
+def _detect_regime(candles: list[dict], adx_period: int = 14, adx_threshold: float = 25.0) -> dict:
+    """
+    Classify the market regime for a candle series using ADX.
+
+    Returns:
+        regime:                 "trending" or "ranging"
+        adx:                    Latest ADX value (None if insufficient data)
+        recommended_strategies: List of strategy keys suited to this regime
+    """
+    highs  = [c["high"]  for c in candles]
+    lows   = [c["low"]   for c in candles]
+    closes = [c["close"] for c in candles]
+    adx_series = calc_adx(highs, lows, closes, adx_period)
+    adx_val = next((v for v in reversed(adx_series) if v is not None), None)
+
+    if adx_val is not None and adx_val > adx_threshold:
+        regime = "trending"
+        recommended = ["ema_cross", "supertrend", "amt_bull", "amt_bull_macd", "amt_bull_rvol", "amt_bull_ema60", "macd_slope"]
+    else:
+        regime = "ranging"
+        recommended = ["rsi", "bollinger", "rvi"]
+
+    return {
+        "regime":                 regime,
+        "adx":                    round(adx_val, 2) if adx_val is not None else None,
+        "recommended_strategies": recommended,
+    }
+
+
 def _buy_and_hold_return(candles: list[dict]) -> float:
     if len(candles) < 2:
         return 0.0
@@ -373,7 +1131,8 @@ def run_backtest(
     if len(candles) < min_bars:
         return {"error": f"Not enough data ({len(candles)} bars). Try a longer period."}
 
-    raw_trades = _STRATEGY_MAP[strategy](candles)
+    sym_params = _get_symbol_params(symbol)
+    raw_trades = _STRATEGY_MAP[strategy](candles, **sym_params)
     trades     = _apply_costs(raw_trades, commission_pct, slippage_pct)
     metrics    = _calc_metrics(trades, initial_capital, interval)
     bnh        = _buy_and_hold_return(candles)
@@ -419,25 +1178,25 @@ def compare_strategies(
     slippage_pct: float = 0.05,
     interval: str = "1d",
 ) -> dict:
-    """Run all 6 strategies on one symbol. Supports 1d and 1h intervals."""
+    """Run all strategies on one symbol using daily (1d) candles."""
     interval = interval.lower().strip()
     if interval not in _VALID_INTERVALS:
         return {"error": f"Invalid interval '{interval}'. Choose: 1d or 1h"}
 
     try:
-        candles = _fetch_ohlcv(symbol, period, interval)
+        candles_1d = _fetch_ohlcv(symbol, period, "1d")
     except Exception as e:
         return {"error": f"Failed to fetch data for '{symbol}': {e}"}
 
-    min_bars = 30 if interval == "1d" else 100
-    if len(candles) < min_bars:
-        return {"error": f"Not enough data ({len(candles)} bars)."}
+    if len(candles_1d) < 30:
+        return {"error": f"Not enough data ({len(candles_1d)} bars)."}
 
+    sym_params = _get_symbol_params(symbol)
     results = []
     for strat, fn in _STRATEGY_MAP.items():
-        raw    = fn(candles)
+        raw    = fn(candles_1d, **sym_params)
         trades = _apply_costs(raw, commission_pct, slippage_pct)
-        m      = _calc_metrics(trades, initial_capital, interval)
+        m      = _calc_metrics(trades, initial_capital, "1d")
         results.append({
             "strategy":         strat,
             "strategy_label":   _STRATEGY_LABELS[strat],
@@ -455,20 +1214,31 @@ def compare_strategies(
     for i, r in enumerate(results):
         r["rank"] = i + 1
 
-    bnh = _buy_and_hold_return(candles)
+    bnh     = _buy_and_hold_return(candles_1d)
+    regime  = _detect_regime(candles_1d)
+    profile = _SYMBOL_PROFILES.get(symbol.upper(), {})
 
     return {
         "symbol":                  symbol.upper(),
         "period":                  period,
-        "interval":                interval,
-        "timeframe":               "Hourly (1h)" if interval == "1h" else "Daily (1d)",
-        "candles_analyzed":        len(candles),
-        "date_from":               candles[0]["date"],
-        "date_to":                 candles[-1]["date"],
+        "interval":                "1d",
+        "timeframe":               "Daily (1d)",
+        "sector":                  profile.get("sector", "unknown"),
+        "cap_tier":                profile.get("cap_tier", "unknown"),
+        "vol_tier":                profile.get("vol_tier", "unknown"),
+        "atr_mult_used":           sym_params["atr_mult"],
+        "rvi_os_threshold":        sym_params["rvi_os_threshold"],
+        "rvi_trail_mult":          sym_params["rvi_trail_mult"],
+        "candles_analyzed":        len(candles_1d),
+        "date_from":               candles_1d[0]["date"],
+        "date_to":                 candles_1d[-1]["date"],
         "initial_capital":         round(initial_capital, 2),
         "commission_pct":          commission_pct,
         "slippage_pct":            slippage_pct,
         "buy_and_hold_return_pct": bnh,
+        "market_regime":           regime["regime"],
+        "adx":                     regime["adx"],
+        "recommended_strategies":  regime["recommended_strategies"],
         "winner":                  results[0]["strategy"] if results else None,
         "ranking":                 results,
         "disclaimer":              "Past performance does not guarantee future results.",

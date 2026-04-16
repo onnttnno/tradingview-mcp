@@ -1,0 +1,99 @@
+{
+  "_description": "Per-symbol profile for adaptive strategy parameters",
+  "_schema": {
+    "sector":            "Sector group key matching backtest_watchlist.json",
+    "cap_tier":          "mega | large | mid | small | micro",
+    "vol_tier":          "low | medium | high | extreme",
+    "atr_mult":          "ATR stop-loss multiplier — wider stop for volatile stocks",
+    "rvi_os_threshold":  "RVI oversold entry threshold — lower = stricter, waits for deeper reversal",
+    "rvi_trail_mult":    "ATR multiplier for RVI trailing stop once overbought — wider for volatile stocks"
+  },
+  "_vol_tier_defaults": {
+    "low":     { "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "medium":  { "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "high":    { "atr_mult": 2.5, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+    "extreme": { "atr_mult": 4.0, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 }
+  },
+
+  "symbols": {
+
+    "AAPL":  { "sector": "mega_cap_tech",         "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "MSFT":  { "sector": "mega_cap_tech",         "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "GOOGL": { "sector": "mega_cap_tech",         "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "META":  { "sector": "mega_cap_tech",         "cap_tier": "mega",  "vol_tier": "medium",  "atr_mult": 1.8, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "AMZN":  { "sector": "mega_cap_tech",         "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "NVDA":  { "sector": "mega_cap_tech",         "cap_tier": "mega",  "vol_tier": "high",    "atr_mult": 2.5, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+    "TSLA":  { "sector": "mega_cap_tech",         "cap_tier": "mega",  "vol_tier": "high",    "atr_mult": 2.5, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+
+    "TSM":   { "sector": "semiconductor",         "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 1.8, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "ASML":  { "sector": "semiconductor",         "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 1.8, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "AMAT":  { "sector": "semiconductor",         "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "LRCX":  { "sector": "semiconductor",         "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "MU":    { "sector": "semiconductor",         "cap_tier": "large", "vol_tier": "high",    "atr_mult": 2.5, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+    "AMD":   { "sector": "semiconductor",         "cap_tier": "large", "vol_tier": "high",    "atr_mult": 2.5, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+    "INTC":  { "sector": "semiconductor",         "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "QCOM":  { "sector": "semiconductor",         "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+
+    "RGTI":  { "sector": "quantum_ai_speculative","cap_tier": "micro", "vol_tier": "extreme", "atr_mult": 4.0, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "IONQ":  { "sector": "quantum_ai_speculative","cap_tier": "small", "vol_tier": "extreme", "atr_mult": 4.0, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "QBTS":  { "sector": "quantum_ai_speculative","cap_tier": "micro", "vol_tier": "extreme", "atr_mult": 4.0, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "ARQQ":  { "sector": "quantum_ai_speculative","cap_tier": "micro", "vol_tier": "extreme", "atr_mult": 4.0, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "SOUN":  { "sector": "quantum_ai_speculative","cap_tier": "small", "vol_tier": "extreme", "atr_mult": 4.0, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "PLTR":  { "sector": "quantum_ai_speculative","cap_tier": "large", "vol_tier": "high",    "atr_mult": 2.5, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+    "BBAI":  { "sector": "quantum_ai_speculative","cap_tier": "micro", "vol_tier": "extreme", "atr_mult": 4.0, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+
+    "MRNA":  { "sector": "biotech_speculative",   "cap_tier": "mid",   "vol_tier": "extreme", "atr_mult": 3.5, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "BNTX":  { "sector": "biotech_speculative",   "cap_tier": "mid",   "vol_tier": "high",    "atr_mult": 3.0, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+    "RXRX":  { "sector": "biotech_speculative",   "cap_tier": "small", "vol_tier": "extreme", "atr_mult": 3.5, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "CRSP":  { "sector": "biotech_speculative",   "cap_tier": "small", "vol_tier": "extreme", "atr_mult": 3.5, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "BEAM":  { "sector": "biotech_speculative",   "cap_tier": "small", "vol_tier": "extreme", "atr_mult": 3.5, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "NTLA":  { "sector": "biotech_speculative",   "cap_tier": "small", "vol_tier": "extreme", "atr_mult": 3.5, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "EDIT":  { "sector": "biotech_speculative",   "cap_tier": "small", "vol_tier": "extreme", "atr_mult": 3.5, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+
+    "EQT":   { "sector": "energy_commodities",    "cap_tier": "mid",   "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "XOM":   { "sector": "energy_commodities",    "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "CVX":   { "sector": "energy_commodities",    "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "OXY":   { "sector": "energy_commodities",    "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "DVN":   { "sector": "energy_commodities",    "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "HAL":   { "sector": "energy_commodities",    "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "SLB":   { "sector": "energy_commodities",    "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "MPC":   { "sector": "energy_commodities",    "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+
+    "JPM":   { "sector": "financial_banks",       "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "BAC":   { "sector": "financial_banks",       "cap_tier": "large", "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "GS":    { "sector": "financial_banks",       "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 1.8, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "MS":    { "sector": "financial_banks",       "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 1.8, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "WFC":   { "sector": "financial_banks",       "cap_tier": "large", "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "C":     { "sector": "financial_banks",       "cap_tier": "large", "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "BRK-B": { "sector": "financial_banks",       "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+
+    "NOK":   { "sector": "telecom_slow_movers",   "cap_tier": "large", "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "T":     { "sector": "telecom_slow_movers",   "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "VZ":    { "sector": "telecom_slow_movers",   "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "TMUS":  { "sector": "telecom_slow_movers",   "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 1.8, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "BCE":   { "sector": "telecom_slow_movers",   "cap_tier": "large", "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "AMX":   { "sector": "telecom_slow_movers",   "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 1.8, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+
+    "SPY":   { "sector": "etf_indices",           "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "QQQ":   { "sector": "etf_indices",           "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "IWM":   { "sector": "etf_indices",           "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 1.8, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "DIA":   { "sector": "etf_indices",           "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "VTI":   { "sector": "etf_indices",           "cap_tier": "mega",  "vol_tier": "low",     "atr_mult": 1.5, "rvi_os_threshold": 35, "rvi_trail_mult": 1.0 },
+    "ARKK":  { "sector": "etf_indices",           "cap_tier": "mid",   "vol_tier": "high",    "atr_mult": 2.5, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+
+    "COIN":  { "sector": "crypto_related",        "cap_tier": "large", "vol_tier": "extreme", "atr_mult": 3.5, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "MSTR":  { "sector": "crypto_related",        "cap_tier": "large", "vol_tier": "extreme", "atr_mult": 3.5, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "HOOD":  { "sector": "crypto_related",        "cap_tier": "mid",   "vol_tier": "high",    "atr_mult": 3.0, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+    "MARA":  { "sector": "crypto_related",        "cap_tier": "small", "vol_tier": "extreme", "atr_mult": 4.0, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "RIOT":  { "sector": "crypto_related",        "cap_tier": "small", "vol_tier": "extreme", "atr_mult": 4.0, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+    "CLSK":  { "sector": "crypto_related",        "cap_tier": "small", "vol_tier": "extreme", "atr_mult": 4.0, "rvi_os_threshold": 20, "rvi_trail_mult": 3.0 },
+
+    "BABA":  { "sector": "chinese_tech_adrs",     "cap_tier": "mega",  "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "JD":    { "sector": "chinese_tech_adrs",     "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "PDD":   { "sector": "chinese_tech_adrs",     "cap_tier": "large", "vol_tier": "high",    "atr_mult": 2.5, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+    "BIDU":  { "sector": "chinese_tech_adrs",     "cap_tier": "large", "vol_tier": "medium",  "atr_mult": 2.0, "rvi_os_threshold": 30, "rvi_trail_mult": 1.5 },
+    "NIO":   { "sector": "chinese_tech_adrs",     "cap_tier": "mid",   "vol_tier": "high",    "atr_mult": 3.0, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+    "LI":    { "sector": "chinese_tech_adrs",     "cap_tier": "large", "vol_tier": "high",    "atr_mult": 2.5, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 },
+    "XPEV":  { "sector": "chinese_tech_adrs",     "cap_tier": "mid",   "vol_tier": "high",    "atr_mult": 3.0, "rvi_os_threshold": 25, "rvi_trail_mult": 2.0 }
+  }
+}

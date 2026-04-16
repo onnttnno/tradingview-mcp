@@ -59,6 +59,68 @@ def _get_previous_close(chart_result: dict) -> Optional[float]:
     return meta.get("previousClose") or meta.get("chartPreviousClose")
 
 
+def fetch_historical_closes(yf_symbol: str, period: str = "6mo") -> list[float]:
+    """
+    Fetch historical daily close prices from Yahoo Finance.
+
+    Args:
+        yf_symbol: Yahoo Finance symbol (e.g. "BTC-USD", "AAPL", "THYAO.IS").
+        period:    Look-back period — "1mo", "3mo", "6mo", "1y" (default "6mo").
+
+    Returns:
+        List of close prices in chronological order (oldest first).
+        Returns an empty list on any error.
+    """
+    url = f"{_BASE}/{yf_symbol}?interval=1d&range={period}"
+    req = urllib.request.Request(url, headers={"User-Agent": _UA})
+    opener = build_opener_with_proxy(_UA)
+    try:
+        with opener.open(req, timeout=_TIMEOUT) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        result = data["chart"]["result"][0]
+        raw_closes = result.get("indicators", {}).get("quote", [{}])[0].get("close", [])
+        return [float(c) for c in raw_closes if c is not None]
+    except Exception:
+        return []
+
+
+def tv_to_yf_symbol(symbol: str, exchange: str) -> Optional[str]:
+    """
+    Best-effort conversion of a TradingView symbol to a Yahoo Finance symbol.
+
+    Handles:
+    - Crypto pairs ending in USDT/USDC/BUSD → {BASE}-USD  (e.g. BTCUSDT → BTC-USD)
+    - Crypto pairs ending in BTC/ETH → {BASE}-{QUOTE}  (e.g. ETHBTC → ETH-BTC)
+    - Turkish stocks (BIST exchange) → {SYMBOL}.IS
+    - Egyptian stocks (EGX exchange) → {SYMBOL}.CA
+    - All other symbols → returned as-is (works for US stocks, indices, FX)
+
+    Returns None if the symbol cannot be mapped.
+    """
+    sym = symbol.upper().split(":")[-1]  # strip exchange prefix if present
+    exch = exchange.upper()
+
+    stablecoin_suffixes = ("USDT", "USDC", "BUSD", "TUSD", "DAI", "FDUSD")
+    for suffix in stablecoin_suffixes:
+        if sym.endswith(suffix):
+            base = sym[: -len(suffix)]
+            return f"{base}-USD"
+
+    crypto_quote_suffixes = ("BTC", "ETH", "BNB")
+    for suffix in crypto_quote_suffixes:
+        if sym.endswith(suffix) and len(sym) > len(suffix):
+            base = sym[: -len(suffix)]
+            return f"{base}-{suffix}"
+
+    if exch == "BIST":
+        return f"{sym}.IS"
+    if exch == "EGX":
+        return f"{sym}.CA"
+
+    # US stocks, indices (^GSPC), FX (EURUSD=X) — return as-is
+    return sym
+
+
 def get_price(symbol: str) -> dict:
     """
     Get real-time price data for any Yahoo Finance symbol.

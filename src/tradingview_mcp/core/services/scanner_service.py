@@ -179,9 +179,9 @@ def volume_confirmation_analyze(
             signals.append("💥 BB BREAKOUT CONFIRMED: Upper band breakout + volume confirmation")
         elif close < bb_lower and volume_ratio >= 1.5:
             signals.append("📉 BB SELL CONFIRMED: Lower band breakout + volume confirmation")
-        if rsi > 70 and volume_ratio >= 2.0:
+        if rsi > 80 and volume_ratio >= 2.0:
             signals.append(f"🔥 OVERBOUGHT + VOLUME: RSI {rsi:.1f} + {volume_ratio:.1f}x volume")
-        elif rsi < 30 and volume_ratio >= 2.0:
+        elif rsi < 20 and volume_ratio >= 2.0:
             signals.append(f"🛒 OVERSOLD + VOLUME: RSI {rsi:.1f} + {volume_ratio:.1f}x volume")
 
         if volume_ratio >= 3.0:
@@ -260,18 +260,18 @@ def smart_volume_scan(
     for coin in breakouts:
         rsi = coin["indicators"].get("RSI", 50)
 
-        if rsi_range == "oversold" and rsi >= 30:
+        if rsi_range == "oversold" and rsi >= 20:
             continue
-        elif rsi_range == "overbought" and rsi <= 70:
+        elif rsi_range == "overbought" and rsi <= 80:
             continue
-        elif rsi_range == "neutral" and (rsi <= 30 or rsi >= 70):
+        elif rsi_range == "neutral" and (rsi <= 20 or rsi >= 80):
             continue
 
         recommendation = ""
         if coin["changePercent"] > 0 and coin["volume_ratio"] >= 2.0:
-            recommendation = "🚀 STRONG BUY" if rsi < 70 else "⚠️ OVERBOUGHT - CAUTION"
+            recommendation = "🚀 STRONG BUY" if rsi < 80 else "⚠️ OVERBOUGHT - CAUTION"
         elif coin["changePercent"] < 0 and coin["volume_ratio"] >= 2.0:
-            recommendation = "📉 STRONG SELL" if rsi > 30 else "🛒 OVERSOLD - OPPORTUNITY?"
+            recommendation = "📉 STRONG SELL" if rsi > 20 else "🛒 OVERSOLD - OPPORTUNITY?"
 
         coin["trading_recommendation"] = recommendation
         filtered.append(coin)

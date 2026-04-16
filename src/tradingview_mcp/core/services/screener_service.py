@@ -469,7 +469,20 @@ def analyze_coin(
         open_price = indicators.get("open", 0)
         close_price = indicators.get("close", 0)
 
-        extended = extract_extended_indicators(indicators)
+        # Fetch historical closes for RVI and MACD slope (best-effort, non-blocking)
+        closes: list[float] = []
+        try:
+            from tradingview_mcp.core.services.yahoo_finance_service import (
+                fetch_historical_closes,
+                tv_to_yf_symbol,
+            )
+            yf_sym = tv_to_yf_symbol(symbol, exchange)
+            if yf_sym:
+                closes = fetch_historical_closes(yf_sym)
+        except Exception:
+            closes = []
+
+        extended = extract_extended_indicators(indicators, closes=closes or None)
         tf_context = analyze_timeframe_context(indicators, timeframe)
 
         trade_data: dict = {}
