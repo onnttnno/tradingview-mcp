@@ -475,12 +475,99 @@ def calc_adx(
     return result
 
 
+def calc_adx_with_di(
+    highs: list[float],
+    lows: list[float],
+    closes: list[float],
+    period: int = 14,
+) -> dict[str, list]:
+    """
+    ADX + DI+/DI- (Wilder's).  Returns dict with keys:
+      "adx"      — trend strength (same values as calc_adx)
+      "plus_di"  — positive directional indicator (DI+)
+      "minus_di" — negative directional indicator (DI-)
+    All three lists are aligned with closes; None for warmup bars.
+    Regime: ADX > threshold AND DI+ > DI- → uptrend
+            ADX > threshold AND DI- > DI+ → downtrend
+            ADX <= threshold              → sideways
+    """
+    n = len(closes)
+    empty = [None] * n
+    if n < period * 2 + 1:
+        return {"adx": empty, "plus_di": list(empty), "minus_di": list(empty)}
+
+    plus_dm_s:  list[float] = []
+    minus_dm_s: list[float] = []
+    tr_s:       list[float] = []
+
+    for i in range(1, n):
+        up   = highs[i]  - highs[i - 1]
+        down = lows[i - 1] - lows[i]
+        plus_dm_s.append(up   if up > down and up > 0   else 0.0)
+        minus_dm_s.append(down if down > up and down > 0 else 0.0)
+        tr_s.append(max(
+            highs[i] - lows[i],
+            abs(highs[i] - closes[i - 1]),
+            abs(lows[i]  - closes[i - 1]),
+        ))
+
+    def _wilder(series: list[float], p: int) -> list[float]:
+        out = [None] * len(series)
+        out[p - 1] = sum(series[:p])
+        for j in range(p, len(series)):
+            out[j] = out[j - 1] - out[j - 1] / p + series[j]
+        return out
+
+    s_plus  = _wilder(plus_dm_s,  period)
+    s_minus = _wilder(minus_dm_s, period)
+    s_tr    = _wilder(tr_s,       period)
+
+    adx_out:  list = [None] * n
+    pdi_out:  list = [None] * n
+    mdi_out:  list = [None] * n
+    dx_s: list = [None] * len(tr_s)
+    pdi_s: list = [None] * len(tr_s)
+    mdi_s: list = [None] * len(tr_s)
+
+    for j in range(period - 1, len(tr_s)):
+        if s_tr[j] is None or s_tr[j] == 0:
+            continue
+        pdi = 100 * s_plus[j]  / s_tr[j]
+        mdi = 100 * s_minus[j] / s_tr[j]
+        pdi_s[j] = pdi
+        mdi_s[j] = mdi
+        denom = pdi + mdi
+        dx_s[j] = 100 * abs(pdi - mdi) / denom if denom != 0 else 0.0
+
+    dx_valid = [(j, v) for j, v in enumerate(dx_s) if v is not None]
+    if len(dx_valid) < period:
+        return {"adx": adx_out, "plus_di": pdi_out, "minus_di": mdi_out}
+
+    adx_val = sum(v for _, v in dx_valid[:period]) / period
+    orig_start = dx_valid[period - 1][0]
+    adx_out[orig_start + 1] = adx_val
+    pdi_out[orig_start + 1] = pdi_s[orig_start]
+    mdi_out[orig_start + 1] = mdi_s[orig_start]
+
+    for k in range(period, len(dx_valid)):
+        j, dx = dx_valid[k]
+        adx_val = (adx_val * (period - 1) + dx) / period
+        orig_idx = j + 1
+        if orig_idx < n:
+            adx_out[orig_idx] = adx_val
+            pdi_out[orig_idx] = pdi_s[j]
+            mdi_out[orig_idx] = mdi_s[j]
+
+    return {"adx": adx_out, "plus_di": pdi_out, "minus_di": mdi_out}
+
+
 def calc_amt(
     closes: list[float],
     highs: list[float],
     lows: list[float],
     volumes: list[float],
     period: int = 20,
+    vah_mult: float = 1.0,
 ) -> dict[str, list]:
     """
     Auction Market Theory — rolling value area approximation.
@@ -512,8 +599,8 @@ def calc_amt(
         poc  = sum(tp[k] * vols[k] for k in range(period)) / total_vol
         var  = sum(vols[k] * (tp[k] - poc) ** 2 for k in range(period)) / total_vol
         std  = math.sqrt(var) if var > 0 else 0.0
-        vah  = poc + std
-        val  = poc - std
+        vah  = poc + vah_mult * std
+        val  = poc - vah_mult * std
 
         poc_s[i]  = poc
         vah_s[i]  = vah
@@ -527,3 +614,44 @@ def calc_amt(
             state_s[i] = "balanced"
 
     return {"poc": poc_s, "vah": vah_s, "val": val_s, "state": state_s}
+
+
+# ─── Orderflow Delta ──────────────────────────────────────────────────────────
+
+def calc_orderflow_delta(
+    highs: list[float],
+    lows: list[float],
+    closes: list[float],
+    volumes: list[float],
+    cum_period: int = 20,
+) -> dict[str, list]:
+    """
+    Orderflow delta approximation — Kanters body-based method.
+
+    up_vol    = volume × (close − low)  / (high − low)   [buying pressure]
+    down_vol  = volume × (high − close) / (high − low)   [selling pressure]
+    delta     = up_vol − down_vol
+    cum_delta = rolling sum of delta over cum_period bars
+
+    Returns dict with 'delta' and 'cum_delta' lists aligned to len(closes).
+    Index 0 and doji candles (H==L) are set to 0.0; warmup bars for cum_delta are None.
+    """
+    n = len(closes)
+    delta_s: list[Optional[float]] = [None] * n
+    cum_s:   list[Optional[float]] = [None] * n
+
+    for i in range(1, n):
+        hl = highs[i] - lows[i]
+        if hl == 0:
+            delta_s[i] = 0.0
+        else:
+            up_vol   = volumes[i] * (closes[i] - lows[i])  / hl
+            down_vol = volumes[i] * (highs[i]  - closes[i]) / hl
+            delta_s[i] = up_vol - down_vol
+
+    for i in range(cum_period, n):
+        window = [delta_s[j] for j in range(i - cum_period + 1, i + 1)
+                  if delta_s[j] is not None]
+        cum_s[i] = sum(window) if window else None
+
+    return {"delta": delta_s, "cum_delta": cum_s}

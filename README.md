@@ -203,7 +203,7 @@ Unlike basic screeners, this framework deploys **specialized AI agents** that de
 - `rsi` — RSI oversold/overbought mean reversion
 - `bollinger` — Bollinger Band mean reversion
 - `macd` — MACD golden/death cross
-- `ema_cross` — EMA 20/50 Golden/Death Cross
+- `ema_cross` — EMA 20/50 Golden/Death Cross (used internally as trend filter, not a standalone strategy recommendation)
 - `supertrend` — ATR-based Supertrend trend following 🔥
 - `donchian` — Donchian Channel breakout (Turtle Trader style)
 

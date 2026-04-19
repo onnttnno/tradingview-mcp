@@ -127,6 +127,6 @@ Fold 3: Train +11% → Test +10% (rob: 0.91)
 | RSI Mean Reversion | `rsi` | Ranging/sideways markets |
 | Bollinger Band | `bollinger` | Mean reversion in volatile markets |
 | MACD Crossover | `macd` | Trend following |
-| EMA 20/50 Cross | `ema_cross` | Medium-term trends |
+| EMA 20/50 Cross | `ema_cross` | Confirmation filter only — not a standalone recommendation |
 | Supertrend (ATR) | `supertrend` | Strong trending markets |
 | Donchian Channel | `donchian` | Breakout / Turtle Trading |

@@ -1,0 +1,188 @@
+{
+  "_description": "Backtest watchlist — stocks grouped by market narrative for strategy testing",
+  "_usage": "compare_strategies(symbol, period='2y') for each symbol in a group",
+  "_last_updated": "2026-04-18",
+  "mega_cap_tech": {
+    "description": "Large-cap technology leaders — stable long-term uptrends, high liquidity. Ranging regime: AMT/RSI excel. amt_orderflow adds absorption confirmation.",
+    "ideal_strategies": [
+      "amt",
+      "rsi",
+      "amt_rvi",
+      "amt_orderflow",
+      "trend_regime_flow"
+    ],
+    "symbols": [
+      "AAPL",
+      "MSFT",
+      "GOOGL",
+      "NVDA",
+      "META",
+      "AMZN",
+      "TSLA"
+    ]
+  },
+  "semiconductor": {
+    "description": "Chip makers — strong cyclical momentum, deep drawdowns in down-cycles. Bollinger/RSI for ranging; Supertrend for trending. macd_slope consistently ranked last.",
+    "ideal_strategies": [
+      "bollinger",
+      "supertrend",
+      "rsi",
+      "trend_regime_flow"
+    ],
+    "symbols": [
+      "TSM",
+      "ASML",
+      "AMAT",
+      "LRCX",
+      "MU",
+      "AMD",
+      "INTC",
+      "QCOM"
+    ]
+  },
+  "quantum_ai_speculative": {
+    "description": "High-beta speculative growth — extreme volatility, large multi-hundred-percent moves. Supertrend and AMT bull variants dominate; rvi standalone was not a winner.",
+    "ideal_strategies": [
+      "supertrend",
+      "amt_bull",
+      "amt_bull_macd",
+      "trend_regime_flow"
+    ],
+    "symbols": [
+      "RGTI",
+      "IONQ",
+      "QBTS",
+      "ARQQ",
+      "SOUN",
+      "PLTR",
+      "BBAI"
+    ]
+  },
+  "biotech_speculative": {
+    "description": "Binary-event driven — FDA catalysts cause gap moves. RSI mean reversion dominated v4 (87.5% win rate on CRSP, 130%+ return). rvi+bollinger standalone underperformed.",
+    "ideal_strategies": [
+      "rsi",
+      "macd_slope",
+      "bollinger",
+      "trend_regime_flow"
+    ],
+    "symbols": [
+      "MRNA",
+      "BNTX",
+      "RXRX",
+      "CRSP",
+      "BEAM",
+      "NTLA",
+      "EDIT"
+    ]
+  },
+  "energy_commodities": {
+    "description": "Oil, gas, and energy — amt_rvi dominated with 4/8 wins (XOM/DVN/HAL/SLB). supertrend won CVX. macd_slope ranked last in trending. amt_orderflow adds absorption edge.",
+    "ideal_strategies": [
+      "amt_rvi",
+      "supertrend",
+      "rsi",
+      "amt_orderflow",
+      "trend_regime_flow"
+    ],
+    "symbols": [
+      "EQT",
+      "XOM",
+      "CVX",
+      "OXY",
+      "DVN",
+      "HAL",
+      "SLB",
+      "MPC"
+    ]
+  },
+  "financial_banks": {
+    "description": "Banks and financials — rate-sensitive, mostly ranging (ADX 15-21). amt_bull_macd won JPM+GS; rsi won WFC+BRK-B; bollinger won C. amt_orderflow suits ranging regime.",
+    "ideal_strategies": [
+      "amt_bull_macd",
+      "rsi",
+      "bollinger",
+      "amt_orderflow",
+      "trend_regime_flow"
+    ],
+    "symbols": [
+      "JPM",
+      "BAC",
+      "GS",
+      "MS",
+      "WFC",
+      "C",
+      "BRK-B"
+    ]
+  },
+  "telecom_slow_movers": {
+    "description": "Telecom — ALL 6 symbols trending in v4 (ADX 26-35). rsi won VZ; amt_bull won TMUS; macd_slope captures sustained trends. ema_cross demoted to confirmation only.",
+    "ideal_strategies": [
+      "rsi",
+      "amt_bull",
+      "macd_slope",
+      "trend_regime_flow"
+    ],
+    "symbols": [
+      "NOK",
+      "T",
+      "VZ",
+      "TMUS",
+      "BCE",
+      "AMX"
+    ]
+  },
+  "etf_indices": {
+    "description": "Broad market ETFs — rsi won QQQ+DIA. supertrend won ARKK. amt_bull suits broad trending ETFs. ema_cross demoted to confirmation only.",
+    "ideal_strategies": [
+      "rsi",
+      "supertrend",
+      "amt_bull",
+      "trend_regime_flow"
+    ],
+    "symbols": [
+      "SPY",
+      "QQQ",
+      "IWM",
+      "DIA",
+      "VTI",
+      "ARKK"
+    ]
+  },
+  "crypto_related": {
+    "description": "Crypto-adjacent equities — all deeply ranging (ADX 12-17) except HOOD. AMT bull variants won RIOT+CLSK. supertrend won HOOD (trending). rvi won MARA.",
+    "ideal_strategies": [
+      "amt_bull_rvol",
+      "supertrend",
+      "rvi",
+      "trend_regime_flow"
+    ],
+    "symbols": [
+      "COIN",
+      "MSTR",
+      "HOOD",
+      "MARA",
+      "RIOT",
+      "CLSK"
+    ]
+  },
+  "chinese_tech_adrs": {
+    "description": "Chinese tech ADRs — mostly ranging (5/7 symbols). rsi dominated (PDD/LI/XPEV). supertrend won BABA (trending). amt_rvi won JD (ranging). amt_orderflow for ranging absorption.",
+    "ideal_strategies": [
+      "rsi",
+      "supertrend",
+      "amt_rvi",
+      "amt_orderflow",
+      "trend_regime_flow"
+    ],
+    "symbols": [
+      "BABA",
+      "JD",
+      "PDD",
+      "BIDU",
+      "NIO",
+      "LI",
+      "XPEV"
+    ]
+  }
+}
