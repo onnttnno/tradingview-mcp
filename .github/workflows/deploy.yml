@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: SSH deploy to VPS
+      - name: Write .env and deploy to VPS
         uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -18,6 +18,22 @@ jobs:
           key: ${{ secrets.SSH_KEY }}
           script: |
             set -e
+
+            # Write all application secrets to .env from GitHub Secrets
+            # This is the single source of truth — never edit .env manually on the VPS
+            mkdir -p /home/funduser/hedge_fund
+            cat > /home/funduser/hedge_fund/.env <<'ENVEOF'
+            DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+            REDIS_PASSWORD=${{ secrets.REDIS_PASSWORD }}
+            REDIS_URL=redis://:${{ secrets.REDIS_PASSWORD }}@localhost:6379
+            ANTHROPIC_KEY=${{ secrets.ANTHROPIC_KEY }}
+            TELEGRAM_TOKEN=${{ secrets.TELEGRAM_TOKEN }}
+            TELEGRAM_USER_ID=${{ secrets.TELEGRAM_USER_ID }}
+            GITHUB_EMAIL=${{ secrets.GITHUB_EMAIL }}
+            GITHUB_NAME=${{ secrets.GITHUB_NAME }}
+            ENVEOF
+            chmod 600 /home/funduser/hedge_fund/.env
+
             cd ~/tradingview-mcp
             git pull origin main
             docker compose pull
