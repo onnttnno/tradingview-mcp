@@ -1,0 +1,26 @@
+name: Deploy to VPS
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: SSH deploy to VPS
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          script: |
+            set -e
+            cd ~/tradingview-mcp
+            git pull origin main
+            docker compose pull
+            docker compose up -d --remove-orphans
+            docker compose ps
+            echo "Deploy complete: $(date)"
