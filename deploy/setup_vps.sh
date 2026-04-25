@@ -31,7 +31,7 @@ else
 fi
 
 # ── Validate all required env vars before any changes ─────────────────────────
-_required=(DB_PASSWORD REDIS_PASSWORD ANTHROPIC_KEY TELEGRAM_TOKEN TELEGRAM_USER_ID GITHUB_EMAIL GITHUB_NAME)
+_required=(DB_PASSWORD REDIS_PASSWORD ANTHROPIC_KEY TELEGRAM_TOKEN TELEGRAM_USER_ID GH_EMAIL GH_NAME)
 _missing=()
 for var in "${_required[@]}"; do
     val="${!var:-}"
@@ -163,8 +163,8 @@ EOF
 chmod 600 /home/funduser/hedge_fund/.env
 chown -R funduser:funduser /home/funduser/hedge_fund
 
-git config --global user.email "$GITHUB_EMAIL"
-git config --global user.name "$GITHUB_NAME"
+git config --global user.email "$GH_EMAIL"
+git config --global user.name "$GH_NAME"
 
 cat > /home/funduser/hedge_fund/.gitignore <<'EOF'
 .env

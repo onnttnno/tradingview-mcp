@@ -29,8 +29,8 @@ jobs:
             ANTHROPIC_KEY=${{ secrets.ANTHROPIC_KEY }}
             TELEGRAM_TOKEN=${{ secrets.TELEGRAM_TOKEN }}
             TELEGRAM_USER_ID=${{ secrets.TELEGRAM_USER_ID }}
-            GITHUB_EMAIL=${{ secrets.GITHUB_EMAIL }}
-            GITHUB_NAME=${{ secrets.GITHUB_NAME }}
+            GH_EMAIL=${{ secrets.GH_EMAIL }}
+            GH_NAME=${{ secrets.GH_NAME }}
             ENVEOF
             chmod 600 /home/funduser/hedge_fund/.env
 
