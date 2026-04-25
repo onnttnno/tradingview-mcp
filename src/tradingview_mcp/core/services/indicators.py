@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 
 def compute_change(open_price: float, close: float) -> float:
@@ -72,11 +72,16 @@ def _safe_round(value, decimals: int = 4):
         return None
 
 
-def extract_extended_indicators(indicators: Dict) -> Dict:
+def extract_extended_indicators(indicators: Dict, closes: Optional[List[float]] = None) -> Dict:
     """Extract extended technical indicators from TradingView data.
 
+    Args:
+        indicators: Flat dict of TradingView snapshot indicator values.
+        closes:     Optional list of historical close prices (oldest first).
+                    Required for RVI and MACD slope analysis.
+
     Returns a dict with RSI, OBV, SMA, EMA, ATR, MACD, Volume, Support/Resistance,
-    Bollinger Bands, and market structure details.
+    Bollinger Bands, RVI, MACD slope, and market structure details.
     """
     close = indicators.get("close")
     open_price = indicators.get("open")
@@ -88,11 +93,11 @@ def extract_extended_indicators(indicators: Dict) -> Dict:
     rsi_value = indicators.get("RSI")
     rsi_signal = "Neutral"
     if rsi_value is not None:
-        if rsi_value > 70:
+        if rsi_value > 80:
             rsi_signal = "Overbought"
         elif rsi_value > 60:
             rsi_signal = "Bullish"
-        elif rsi_value < 30:
+        elif rsi_value < 20:
             rsi_signal = "Oversold"
         elif rsi_value < 40:
             rsi_signal = "Bearish"
@@ -509,6 +514,94 @@ def extract_extended_indicators(indicators: Dict) -> Dict:
     # --- Market Structure ---
     structure = _detect_market_structure(indicators, close, open_price, high, low)
 
+    # --- RVI (Relative Volatility Index) — requires historical closes ---
+    # Custom indicator: std_period=10, smooth_period=14, OB=70, OS=30
+    # Also computes RVI trend slope for "super trend" alerts.
+    rvi: Optional[Dict] = None
+    if closes and len(closes) >= 24:  # std_period(10) + smooth_period(14)
+        from tradingview_mcp.core.services.indicators_calc import calc_rvi, calc_rvi_trend
+        rvi_series = calc_rvi(closes, std_period=10, smooth_period=14)
+        rvi_value = next((v for v in reversed(rvi_series) if v is not None), None)
+        if rvi_value is not None:
+            if rvi_value > 70:
+                rvi_signal = "Overbought"
+            elif rvi_value < 30:
+                rvi_signal = "Oversold"
+            else:
+                rvi_signal = "Neutral"
+            rvi_trend = calc_rvi_trend(rvi_series, window=3)
+            rvi = {
+                "value": _safe_round(rvi_value, 2),
+                "signal": rvi_signal,
+                "trend": rvi_trend,
+                "ob_threshold": 70,
+                "os_threshold": 30,
+            }
+
+    # --- Custom Signal: MACD-Primary with RVI/RSI Filter ---
+    # MACD crossover is the PRIMARY trigger. RVI and RSI are FILTERS.
+    #
+    # BUY rules:
+    #   Strong Buy : MACD bullish (line > signal) + both lines < 0 + RVI < 30
+    #                Exit: next MACD bearish crossover + RSI > 50
+    #   Buy        : MACD bullish + both lines > 0 + RSI >= 55
+    #                Exit: next MACD bearish crossover
+    #
+    # SELL rules:
+    #   Strong Sell: flagged when MACD bullish + both lines > 0 + RVI > 70
+    #                → triggered at next MACD bearish crossover
+    #   Sell       : MACD bearish crossover (any other condition)
+    #
+    # Slope data (m_fast, m_slow, converging) retained as context metadata.
+    macd_slope: Optional[Dict] = None
+    if closes and len(closes) >= 31:  # EMA26 needs at least 26 bars, +5 for slope window
+        from tradingview_mcp.core.services.indicators_calc import calc_ema, calc_slope
+        ema_fast_series = calc_ema(closes, 12)
+        ema_slow_series = calc_ema(closes, 26)
+
+        # Get last 5 valid values from each series
+        fast_window = [v for v in ema_fast_series if v is not None][-5:]
+        slow_window = [v for v in ema_slow_series if v is not None][-5:]
+
+        if len(fast_window) >= 5 and len(slow_window) >= 5:
+            m_fast = calc_slope(fast_window)
+            m_slow = calc_slope(slow_window)
+
+            # Convergence context metadata (0.05% of price threshold)
+            current_price = closes[-1]
+            convergence_threshold = 0.0005 * abs(current_price) if current_price else 1e-6
+            converging = abs(m_fast - m_slow) < convergence_threshold
+
+            # Apply MACD-primary + RVI/RSI filter rules
+            rvi_val = rvi["value"] if rvi else None
+            both_below = macd_line is not None and macd_signal_line is not None and macd_line < 0 and macd_signal_line < 0
+            both_above = macd_line is not None and macd_signal_line is not None and macd_line > 0 and macd_signal_line > 0
+
+            if macd_crossover == "Bullish":
+                if both_below and rvi_val is not None and rvi_val < 30:
+                    slope_signal = "Strong Buy"
+                elif both_above and rsi_value is not None and rsi_value >= 55:
+                    slope_signal = "Buy"
+                elif both_above and rvi_val is not None and rvi_val > 70:
+                    # Strong Sell flag: MACD bullish but RVI overbought — prepare for sell
+                    slope_signal = "Strong Sell Flag (watch for bearish crossover)"
+                else:
+                    slope_signal = "Buy (Unconfirmed)"
+            elif macd_crossover == "Bearish":
+                if rvi_val is not None and rvi_val > 70:
+                    slope_signal = "Strong Sell"
+                else:
+                    slope_signal = "Sell"
+            else:
+                slope_signal = "No Signal"
+
+            macd_slope = {
+                "m_fast": _safe_round(m_fast, 6),
+                "m_slow": _safe_round(m_slow, 6),
+                "converging": converging,
+                "signal": slope_signal,
+            }
+
     result = {
         "rsi": rsi,
         "obv": obv,
@@ -538,6 +631,10 @@ def extract_extended_indicators(indicators: Dict) -> Dict:
         result["vwap"] = vwap
     if vwma is not None:
         result["vwma"] = vwma
+    if rvi is not None:
+        result["rvi"] = rvi
+    if macd_slope is not None:
+        result["macd_slope"] = macd_slope
 
     return result
 

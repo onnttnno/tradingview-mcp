@@ -2,20 +2,43 @@
 
 ## Supported Versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+Only the latest release on the `main` branch receives security updates.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+| Branch / Version | Supported |
+|-----------------|-----------|
+| `main` (latest) | Yes |
+| Older commits | No |
 
 ## Reporting a Vulnerability
 
-Use this section to tell people how to report a vulnerability.
+**Contact:** rponnt4dev@gmail.com
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+Please include:
+- A clear description of the vulnerability
+- Steps to reproduce
+- Potential impact assessment
+
+**Response timeline:** We aim to acknowledge reports within 48 hours and provide a fix or
+workaround within 90 days of validation.
+
+**Disclosure:** We follow responsible disclosure. Please do not publicly disclose until a fix
+is available, or 90 days have passed since the initial report, whichever comes first.
+
+## Sensitive Files
+
+The following files contain credentials and must never be committed to the repository:
+
+- `.env` — all secrets (DB, Redis, Telegram, Anthropic API key)
+- `~/.openclaw/openclaw.json` — generated at deploy-time with Telegram token injected
+- `~/.openclaw/cache/*.parquet` — OHLCV data cache (not sensitive, but large — in .gitignore)
+
+The repository contains `.env.example` with placeholder values only. Never fill in real
+credentials to `.env.example`.
+
+## Pre-commit Hooks
+
+This project uses [pre-commit](https://pre-commit.com/) with:
+- `ruff` — Python linting and formatting
+- `detect-secrets` — prevents accidental secret commits
+
+To install: `pip install pre-commit && pre-commit install`

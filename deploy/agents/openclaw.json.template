@@ -1,0 +1,63 @@
+{
+  "agents": {
+    "list": [
+      {
+        "id": "main",
+        "workspace": "~/.openclaw/workspace",
+        "model": "claude-sonnet-4-6",
+        "default": true
+      },
+      {
+        "id": "scouter",
+        "workspace": "~/.openclaw/workspace-scouter",
+        "model": "claude-haiku-4-5-20251001"
+      },
+      {
+        "id": "screener",
+        "workspace": "~/.openclaw/workspace-screener",
+        "model": "claude-sonnet-4-6"
+      },
+      {
+        "id": "reviewer",
+        "workspace": "~/.openclaw/workspace-reviewer",
+        "model": "claude-opus-4-6"
+      },
+      {
+        "id": "risk",
+        "workspace": "~/.openclaw/workspace-risk",
+        "model": "claude-opus-4-6"
+      },
+      {
+        "id": "sizer",
+        "workspace": "~/.openclaw/workspace-sizer",
+        "model": "claude-sonnet-4-6"
+      },
+      {
+        "id": "momentum",
+        "workspace": "~/.openclaw/workspace-momentum",
+        "model": "claude-haiku-4-5-20251001"
+      },
+      {
+        "id": "auditor",
+        "workspace": "~/.openclaw/workspace-auditor",
+        "model": "claude-opus-4-6"
+      }
+    ]
+  },
+  "channels": {
+    "telegram": {
+      "botToken": "CHANGE_ME_TELEGRAM_BOT_TOKEN",
+      "dmPolicy": "allowlist",
+      "allowFrom": ["CHANGE_ME_TELEGRAM_USER_ID"]
+    }
+  },
+  "bindings": [
+    { "agentId": "main", "match": { "channel": "telegram" } }
+  ],
+  "mcpServers": {
+    "tradingview": {
+      "command": "uvx",
+      "args": ["--from", "tradingview-mcp-server", "tradingview-mcp"]
+    }
+  }
+}

@@ -18,20 +18,27 @@ except ImportError:
 
 # ── Scoring helpers ────────────────────────────────────────────────────────────
 
-def calculate_sentiment_score(indicators: dict, price_change: float) -> dict:
+def calculate_sentiment_score(
+    indicators: dict,
+    price_change: float,
+    rvi_value: float | None = None,
+    macd_slope_signal: str | None = None,
+) -> dict:
     """
-    Heuristic sentiment score based on price momentum and MACD/RSI alignment.
+    Heuristic sentiment score based on price momentum, RVI, and MACD alignment.
 
     Args:
-        indicators:   Raw TradingView indicators dict.
-        price_change: Percentage price change of the current candle.
+        indicators:        Raw TradingView indicators dict.
+        price_change:      Percentage price change of the current candle.
+        rvi_value:         Optional RVI value (0-100). OB=70, OS=30.
+                           When provided, replaces RSI for the volatility-momentum signal.
+        macd_slope_signal: Optional MACD slope convergence signal string.
 
     Returns:
-        Dict with 'score' (raw), 'normalized' (-3..+3), and 'signals' list.
+        Dict with 'score' (raw), 'normalized' (-4..+4), and 'signals' list.
     """
-    rsi = indicators.get("RSI", 50.0)
     macd = indicators.get("MACD.macd", 0.0)
-    macd_signal = indicators.get("MACD.signal", 0.0)
+    macd_signal_line = indicators.get("MACD.signal", 0.0)
 
     score = 0
     signals: list[str] = []
@@ -43,35 +50,86 @@ def calculate_sentiment_score(indicators: dict, price_change: float) -> dict:
         score -= 1
         signals.append("Negative price momentum")
 
-    if rsi > 60:
-        score += 1
-        signals.append("Bullish RSI (>60)")
-    elif rsi < 40:
-        score -= 1
-        signals.append("Bearish RSI (<40)")
-
-    if macd is not None and macd_signal is not None:
-        if macd > macd_signal:
-            score += 1
-            signals.append("MACD bullish crossover")
-        elif macd < macd_signal:
+    # Relative Volatility Index — preferred over RSI when available
+    if rvi_value is not None:
+        if rvi_value > 70:
             score -= 1
-            signals.append("MACD bearish crossover")
+            signals.append(f"RVI overbought ({rvi_value:.1f} > 70)")
+        elif rvi_value < 30:
+            score += 1
+            signals.append(f"RVI oversold ({rvi_value:.1f} < 30)")
+        elif rvi_value > 55:
+            score += 1
+            signals.append(f"RVI bullish momentum ({rvi_value:.1f})")
+        elif rvi_value < 45:
+            score -= 1
+            signals.append(f"RVI bearish momentum ({rvi_value:.1f})")
+    else:
+        # Fall back to RSI when RVI is unavailable (no historical closes)
+        rsi = indicators.get("RSI", 50.0)
+        if rsi > 60:
+            score += 1
+            signals.append("Bullish RSI (>60) [RVI unavailable]")
+        elif rsi < 40:
+            score -= 1
+            signals.append("Bearish RSI (<40) [RVI unavailable]")
+
+    # Custom signal: MACD-primary with RVI/RSI filter
+    # Scoring: Strong Buy=+2, Buy=+1, Sell=-1, Strong Sell=-2
+    # Falls back to raw MACD crossover when custom signal is unavailable.
+    if macd_slope_signal in ("Strong Buy", "Buy", "Buy (Unconfirmed)",
+                              "Sell", "Strong Sell", "Strong Sell Flag (watch for bearish crossover)",
+                              "No Signal"):
+        if macd_slope_signal == "Strong Buy":
+            score += 2
+            signals.append("Strong Buy: MACD bullish (both lines < 0) + RVI oversold")
+        elif macd_slope_signal == "Buy":
+            score += 1
+            signals.append("Buy: MACD bullish (both lines > 0) + RSI >= 55")
+        elif macd_slope_signal == "Buy (Unconfirmed)":
+            score += 1
+            signals.append("MACD bullish crossover (filter unconfirmed)")
+        elif macd_slope_signal == "Strong Sell":
+            score -= 2
+            signals.append("Strong Sell: MACD bearish crossover + RVI overbought")
+        elif macd_slope_signal == "Sell":
+            score -= 1
+            signals.append("Sell: MACD bearish crossover")
+        elif macd_slope_signal == "Strong Sell Flag (watch for bearish crossover)":
+            score -= 1
+            signals.append("Strong Sell flag active (MACD bullish but RVI overbought — awaiting bearish cross)")
+    else:
+        # Fallback: raw MACD crossover when custom signal not available
+        if macd is not None and macd_signal_line is not None:
+            if macd > macd_signal_line:
+                score += 1
+                signals.append("MACD bullish crossover")
+            elif macd < macd_signal_line:
+                score -= 1
+                signals.append("MACD bearish crossover")
 
     return {
         "score": score,
-        "normalized": max(-3, min(3, score)),
+        "normalized": max(-4, min(4, score)),
         "signals": signals,
     }
 
 
-def calculate_risk_score(indicators: dict, bbw: float) -> dict:
+def calculate_risk_score(
+    indicators: dict,
+    bbw: float,
+    rvi_value: float | None = None,
+    rvi_trend: str | None = None,
+) -> dict:
     """
-    Risk assessment based on Bollinger Band volatility and moving average structure.
+    Risk assessment based on Bollinger Band volatility, moving average structure,
+    and RVI extremes.
 
     Args:
         indicators: Raw TradingView indicators dict.
         bbw:        Bollinger Band Width value.
+        rvi_value:  Optional RVI value (custom indicator, OB=70, OS=30).
+        rvi_trend:  Optional RVI trend string from calc_rvi_trend().
 
     Returns:
         Dict with 'score' (negative = more risk), 'warnings' list, and 'level' label.
@@ -100,6 +158,21 @@ def calculate_risk_score(indicators: dict, bbw: float) -> dict:
             score -= 1
             direction = "above" if close > sma20 else "below"
             warnings.append(f"Extended from 20 SMA (5%+ {direction} mean)")
+
+    # RVI extreme zones add risk (custom indicator)
+    if rvi_value is not None:
+        if rvi_value > 70:
+            score -= 1
+            warnings.append(f"RVI overbought ({rvi_value:.1f}) — elevated reversal risk")
+        elif rvi_value < 30:
+            score -= 1
+            warnings.append(f"RVI oversold ({rvi_value:.1f}) — elevated reversal risk")
+
+    # RVI super-trend alerts (custom): strictly monotonic = unusual momentum, needs attention
+    if rvi_trend == "Super Uptrend":
+        warnings.append("RVI Super Uptrend (strictly rising) — momentum looks extreme, watch for reversal")
+    elif rvi_trend == "Super Downtrend":
+        warnings.append("RVI Super Downtrend (strictly falling) — momentum looks extreme, watch for reversal")
 
     return {
         "score": score,
@@ -147,7 +220,70 @@ def run_multi_agent_analysis(
     bb_rating = metrics.get("rating", 0)
     bbw = metrics.get("bbw", 0.0)
 
+    # --- Custom Indicators: RVI and MACD Slope (require historical closes) ---
+    # RVI (Relative Volatility Index): std_period=10, smooth_period=14, OB=70, OS=30
+    #   Trend direction computed from last 3 RVI values:
+    #   "Super Uptrend"   = RVI[-2] < RVI[-1] < RVI[0]  (attention: nearing OB)
+    #   "Super Downtrend" = RVI[-2] > RVI[-1] > RVI[0]  (attention: nearing OS)
+    # MACD Slope: linear regression slope of EMA12 vs EMA26 over last 5 bars;
+    #   converging slopes filtered by RVI OB/OS zone → turning-point signal.
+    rvi_value: float | None = None
+    rvi_trend: str | None = None
+    macd_slope_signal: str | None = None
+    try:
+        from tradingview_mcp.core.services.yahoo_finance_service import (
+            fetch_historical_closes,
+            tv_to_yf_symbol,
+        )
+        from tradingview_mcp.core.services.indicators_calc import (
+            calc_rvi, calc_rvi_trend, calc_ema,
+        )
+
+        yf_sym = tv_to_yf_symbol(symbol, exchange)
+        if yf_sym:
+            closes = fetch_historical_closes(yf_sym)
+            if closes and len(closes) >= 24:
+                rvi_series = calc_rvi(closes, std_period=10, smooth_period=14)
+                rvi_value = next((v for v in reversed(rvi_series) if v is not None), None)
+                rvi_trend = calc_rvi_trend(rvi_series, window=3)
+            if closes and len(closes) >= 31:
+                ema_fast = calc_ema(closes, 12)
+                ema_slow = calc_ema(closes, 26)
+                fast_w = [v for v in ema_fast if v is not None][-5:]
+                slow_w = [v for v in ema_slow if v is not None][-5:]
+                if len(fast_w) >= 5 and len(slow_w) >= 5:
+                    # MACD-primary + RVI/RSI filter rules (same as indicators.py)
+                    macd_line_v = indicators.get("MACD.macd")
+                    macd_sig_v  = indicators.get("MACD.signal")
+                    rsi_v       = indicators.get("RSI", 50.0)
+                    macd_dir = (
+                        "Bullish" if macd_line_v is not None and macd_sig_v is not None and macd_line_v > macd_sig_v
+                        else "Bearish" if macd_line_v is not None and macd_sig_v is not None and macd_line_v < macd_sig_v
+                        else "Neutral"
+                    )
+                    both_below = macd_line_v is not None and macd_sig_v is not None and macd_line_v < 0 and macd_sig_v < 0
+                    both_above = macd_line_v is not None and macd_sig_v is not None and macd_line_v > 0 and macd_sig_v > 0
+                    if macd_dir == "Bullish":
+                        if both_below and rvi_value is not None and rvi_value < 30:
+                            macd_slope_signal = "Strong Buy"
+                        elif both_above and rsi_v is not None and rsi_v >= 55:
+                            macd_slope_signal = "Buy"
+                        elif both_above and rvi_value is not None and rvi_value > 70:
+                            macd_slope_signal = "Strong Sell Flag (watch for bearish crossover)"
+                        else:
+                            macd_slope_signal = "Buy (Unconfirmed)"
+                    elif macd_dir == "Bearish":
+                        if rvi_value is not None and rvi_value > 70:
+                            macd_slope_signal = "Strong Sell"
+                        else:
+                            macd_slope_signal = "Sell"
+                    else:
+                        macd_slope_signal = "No Signal"
+    except Exception:
+        pass
+
     # Agent 1 — Technical Analyst
+    rvi_obs = f"RVI (custom): {rvi_value:.1f} [{rvi_trend}]" if rvi_value is not None else "RVI (custom): N/A (no history)"
     tech_analyst = {
         "role": "Technical Analyst",
         "stance": "Bullish" if bb_rating > 0 else "Bearish" if bb_rating < 0 else "Neutral",
@@ -155,12 +291,12 @@ def run_multi_agent_analysis(
         "key_observations": [
             f"Price is {price} ({change:+.2f}%)",
             f"Bollinger Rating: {bb_rating} ({metrics.get('signal', 'Neutral')})",
-            f"RSI: {indicators.get('RSI', 50):.1f}",
+            rvi_obs,
         ],
     }
 
     # Agent 2 — Sentiment Analyst
-    sentiment_data = calculate_sentiment_score(indicators, change)
+    sentiment_data = calculate_sentiment_score(indicators, change, rvi_value=rvi_value, macd_slope_signal=macd_slope_signal)
     sentiment_analyst = {
         "role": "Sentiment & Momentum Analyst",
         "stance": (
@@ -173,7 +309,7 @@ def run_multi_agent_analysis(
     }
 
     # Agent 3 — Risk Manager
-    risk_data = calculate_risk_score(indicators, bbw)
+    risk_data = calculate_risk_score(indicators, bbw, rvi_value=rvi_value, rvi_trend=rvi_trend)
     risk_manager = {
         "role": "Risk Manager",
         "risk_level": risk_data["level"],
@@ -217,5 +353,12 @@ def run_multi_agent_analysis(
                 f"Sentiment score: {sentiment_analyst['score']}, "
                 f"Risk adjustment: {risk_manager['risk_score']}"
             ),
+            "custom_indicators": {
+                "rvi": {
+                    "value": round(rvi_value, 2) if rvi_value is not None else None,
+                    "trend": rvi_trend,
+                },
+                "macd_slope_signal": macd_slope_signal,
+            },
         },
     }

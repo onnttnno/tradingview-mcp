@@ -4,6 +4,10 @@ __pycache__/
 .DS_Store
 .idea/
 .env
+
+# Generated at deploy-time — never commit (contains live Telegram token)
+deploy/agents/openclaw.json
+~/.openclaw/openclaw.json
 __pycache__/
 *.py[codz]
 *$py.class

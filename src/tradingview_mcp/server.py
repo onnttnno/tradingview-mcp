@@ -534,7 +534,7 @@ def backtest_strategy(
 
     Args:
         symbol: Yahoo Finance symbol (AAPL, BTC-USD, THYAO.IS, ^GSPC)
-        strategy: rsi | bollinger | macd | ema_cross | supertrend | donchian
+        strategy: rsi | bollinger | macd | supertrend | donchian | amt | amt_rvi | amt_bull | amt_orderflow (ema_cross: confirmation filter only)
         period: '1mo', '3mo', '6mo', '1y', '2y'
         initial_capital: Starting capital in USD (default $10,000)
         commission_pct: Per-trade commission % (default 0.1%)
@@ -584,7 +584,7 @@ def walk_forward_backtest_strategy(
 
     Args:
         symbol: Yahoo Finance symbol (AAPL, BTC-USD, SPY…)
-        strategy: rsi | bollinger | macd | ema_cross | supertrend | donchian
+        strategy: rsi | bollinger | macd | supertrend | donchian | amt | amt_rvi | amt_bull | amt_orderflow (ema_cross: confirmation filter only)
         period: '1mo', '3mo', '6mo', '1y', '2y' (recommend '2y')
         initial_capital: Starting capital per fold in USD (default $10,000)
         commission_pct: Per-trade commission % (default 0.1%)
