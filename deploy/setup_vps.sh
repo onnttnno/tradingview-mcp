@@ -87,6 +87,10 @@ sudo -u postgres psql -c "CREATE USER funduser WITH ENCRYPTED PASSWORD '$DB_PASS
     sudo -u postgres psql -c "ALTER USER funduser WITH ENCRYPTED PASSWORD '$DB_PASSWORD';"
 
 sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE hedgefund TO funduser;"
+# PostgreSQL 15+ requires explicit schema-level grants (database grant alone is not enough)
+sudo -u postgres psql -d hedgefund -c "GRANT ALL ON SCHEMA public TO funduser;"
+sudo -u postgres psql -d hedgefund -c "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO funduser;"
+sudo -u postgres psql -d hedgefund -c "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO funduser;"
 echo "PostgreSQL: hedgefund DB ready"
 
 # ── 1.6 Redis ─────────────────────────────────────────────────────────────────
@@ -116,9 +120,19 @@ openclaw onboard \
     --non-interactive 2>/dev/null || warn "openclaw onboard: manual config may be needed"
 
 openclaw gateway install
-systemctl --user enable --now openclaw-gateway.service 2>/dev/null || \
-    (su - funduser -c "systemctl --user enable --now openclaw-gateway.service")
-openclaw status || warn "OpenClaw gateway not yet responding — check openclaw.json"
+
+# systemctl --user requires a user session bus — unavailable when running as root.
+# loginctl enable-linger creates a persistent session for funduser so --user services work.
+loginctl enable-linger funduser
+sleep 3
+FUNDUSER_UID=$(id -u funduser)
+XDG_RUNTIME_DIR=/run/user/$FUNDUSER_UID \
+    su -l funduser -c "systemctl --user enable --now openclaw-gateway.service" 2>/dev/null \
+    || warn "openclaw gateway: run 'systemctl --user enable --now openclaw-gateway.service' after logging in as funduser"
+
+XDG_RUNTIME_DIR=/run/user/$FUNDUSER_UID \
+    su -l funduser -c "openclaw status" 2>/dev/null \
+    || warn "OpenClaw gateway not yet responding — check openclaw.json"
 
 # ── 1.8 tradingview-mcp ───────────────────────────────────────────────────────
 section "1.8 tradingview-mcp"
